@@ -1,25 +1,29 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import { Calendar, CheckCircle2, PhoneCall, Stethoscope, Clock } from 'lucide-react';
+import { Calendar, CheckCircle2, PhoneCall, Stethoscope, Clock, CreditCard } from 'lucide-react';
 import { api } from '../api';
 import { HOSPITAL_INFO } from '../data/hospitalData';
 
 export default function Appointment() {
   const [searchParams] = useSearchParams();
   const preselectedDoc = searchParams.get('doctor') || '';
+  const prefilledName = searchParams.get('name') || '';
+  const prefilledPhone = searchParams.get('phone') || '';
+  const isFollowUp = searchParams.get('followup') === '1';
 
   const [doctors, setDoctors] = useState([]);
   const [slots, setSlots] = useState([]);
   const [loadingDocs, setLoadingDocs] = useState(true);
   const [form, setForm] = useState({
-    patientName: '',
-    phone: '',
+    patientName: prefilledName,
+    phone: prefilledPhone,
     age: '',
     gender: 'Male',
     doctorId: preselectedDoc,
     date: new Date().toISOString().split('T')[0],
     slot: '10:30 AM – 12:30 PM (Morning OPD)',
-    reason: '',
+    reason: isFollowUp ? 'Follow-Up Treatment Visit' : '',
+    paymentStatus: 'Pay at Hospital Reception',
   });
   const [submitting, setSubmitting] = useState(false);
   const [booked, setBooked] = useState(null);
@@ -82,7 +86,7 @@ export default function Appointment() {
 
   if (booked) {
     const waText = `Hello Q9 Hospital, my OPD Token is *${booked.tokenNo}* for *${booked.doctorName}* on *${booked.date}* (${booked.slot}, Est. Reporting: ${booked.estimatedTime}). Patient: ${booked.patientName} (${booked.phone}).`;
-    const waLink = 'https://wa.me/' + HOSPITAL_INFO.whatsapp + '?text=' + encodeURIComponent(waText);
+    const waLink = 'https://wa.me' + HOSPITAL_INFO.whatsapp + '?text=' + encodeURIComponent(waText);
     return (
       <div className="max-w-xl mx-auto px-4 py-14">
         <div className="bg-white rounded-3xl p-8 border border-slate-200 shadow-md text-center space-y-4">
@@ -124,9 +128,15 @@ export default function Appointment() {
   return (
     <div className="max-w-3xl mx-auto px-4 py-10">
       <div className="mb-6">
-        <span className="text-xs font-bold uppercase tracking-wider text-blue-700">Live Slot Capacity & Queue</span>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">Book OPD Appointment</h1>
-        <div className="text-sm text-slate-600 mt-1">See remaining slots and your estimated checkup time before confirming.</div>
+        <span className="text-xs font-bold uppercase tracking-wider text-blue-700">
+          {isFollowUp ? 'Guided Follow-Up Treatment Booking' : 'Live Slot Capacity & Queue'}
+        </span>
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+          {isFollowUp ? 'Book Next Follow-Up Visit' : 'Book OPD Appointment'}
+        </h1>
+        <div className="text-sm text-slate-600 mt-1">
+          See remaining slots and your estimated checkup time before confirming.
+        </div>
       </div>
 
       {error && <div className="mb-4 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">{error}</div>}
@@ -260,6 +270,23 @@ export default function Appointment() {
                 </div>
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Payment Mode (Future Payment Gateway Ready) */}
+        <div>
+          <label className="block text-xs font-bold text-slate-700 mb-2">Payment Option</label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="p-3 rounded-xl border border-blue-600 bg-blue-50/60 text-xs font-bold text-slate-900 flex items-center justify-between">
+              <span>Pay at Hospital Reception (Cash / UPI)</span>
+              <span className="text-[10px] uppercase px-2 py-0.5 rounded bg-blue-600 text-white">Selected</span>
+            </div>
+            <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-400 flex items-center justify-between cursor-not-allowed">
+              <span className="inline-flex items-center gap-1.5">
+                <CreditCard className="w-3.5 h-3.5" /> Online Payment Gateway (UPI / Card)
+              </span>
+              <span className="text-[10px] uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-600">Coming Soon</span>
+            </div>
           </div>
         </div>
 

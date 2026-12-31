@@ -240,8 +240,8 @@ export default function Portal() {
       {tab === 'doctor' && canSeeDoctor && (
         <DoctorTab doctors={doctors} setDoctors={setDoctors} appointments={appointments} onUpdateAppt={handleUpdateAppt} selectedDocFilter={selectedDocFilter} setSelectedDocFilter={setSelectedDocFilter} setMsg={setMsg} />
       )}
-      {tab === 'staff' && canSeeStaff && (
-        <StaffTab staff={staff} setStaff={setStaff} setMsg={setMsg} />
+           {tab === 'staff' && canSeeStaff && (
+        <StaffTab staff={staff} setStaff={setStaff} doctors={doctors} setAppointments={setAppointments} setMsg={setMsg} />
       )}
     </div>
   );

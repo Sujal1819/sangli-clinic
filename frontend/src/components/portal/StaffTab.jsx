@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { UserPlus } from 'lucide-react';
 import { api } from '../../api';
+import PhoneBookingCard from './PhoneBookingCard';
 
-export default function StaffTab({ staff, setStaff, setMsg }) {
+export default function StaffTab({ staff, setStaff, doctors, setAppointments, setMsg }) {
   const [newStaff, setNewStaff] = useState({
     name: '',
     role: 'Staff Nurse',
@@ -40,6 +41,8 @@ export default function StaffTab({ staff, setStaff, setMsg }) {
 
   return (
     <div className="space-y-6">
+      <PhoneBookingCard doctors={doctors} setAppointments={setAppointments} setMsg={setMsg} />
+
       <form
         onSubmit={handleAddStaff}
         className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
