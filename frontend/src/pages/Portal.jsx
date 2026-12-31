@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
-import { signInWithPopup, signOut, onAuthStateChanged } from 'firebase/auth';
-import { ShieldCheck, LogIn, LogOut, Stethoscope, Users, ClipboardList, LayoutDashboard } from 'lucide-react';
+import {
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
+} from 'firebase/auth';
+import { ShieldCheck, LogIn, LogOut, Stethoscope, Users, ClipboardList, LayoutDashboard, Mail } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import { api } from '../api';
 import AdminTab from '../components/portal/AdminTab';
@@ -16,6 +22,9 @@ export default function Portal() {
   const [appointments, setAppointments] = useState(() => new Array());
   const [staff, setStaff] = useState(() => new Array());
   const [selectedDocFilter, setSelectedDocFilter] = useState('ALL');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [isRegister, setIsRegister] = useState(false);
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
@@ -40,6 +49,20 @@ export default function Portal() {
       .catch((err) => setMsg(err.message));
   }, [user]);
 
+  const handleEmailAuth = async (e) => {
+    e.preventDefault();
+    setMsg('');
+    try {
+      if (isRegister) {
+        await createUserWithEmailAndPassword(auth, email, password);
+      } else {
+        await signInWithEmailAndPassword(auth, email, password);
+      }
+    } catch (err) {
+      setMsg(err.message);
+    }
+  };
+
   const handleUpdateAppt = async (id, payload) => {
     try {
       const updated = await api.updateAppointment(id, payload);
@@ -56,19 +79,65 @@ export default function Portal() {
 
   if (!user) {
     return (
-      <div className="max-w-md mx-auto px-4 py-16">
-        <div className="bg-white rounded-3xl p-8 border border-slate-200 shadow-md text-center space-y-5">
-          <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-700 grid place-items-center mx-auto">
-            <ShieldCheck className="w-8 h-8" />
+      <div className="max-w-md mx-auto px-4 py-14">
+        <div className="bg-white rounded-3xl p-8 border border-slate-200 shadow-md space-y-5">
+          <div className="text-center space-y-2">
+            <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-700 grid place-items-center mx-auto">
+              <ShieldCheck className="w-8 h-8" />
+            </div>
+            <h1 className="text-2xl font-extrabold text-slate-900">Hospital Staff & Doctor Portal</h1>
+            <div className="text-xs text-slate-500">Sign in via Hospital Email/Password or Google Account</div>
           </div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Hospital Admin, Staff & Doctor Portal</h1>
-          <div className="text-sm text-slate-600">Sign in with your authorized hospital Google account to access operations.</div>
-          {msg && <div className="text-xs text-rose-600 font-semibold">{msg}</div>}
+
+          {msg && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">{msg}</div>}
+
+          <form onSubmit={handleEmailAuth} className="space-y-3">
+            <input
+              required
+              type="email"
+              placeholder="Staff / Doctor Email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-blue-600"
+            />
+            <input
+              required
+              type="password"
+              placeholder="Password (min 6 characters)"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-blue-600"
+            />
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-sm bg-blue-600 text-white hover:bg-blue-700 transition"
+            >
+              <Mail className="w-4 h-4" />
+              {isRegister ? 'Create Staff / Doctor Account' : 'Sign In with Email'}
+            </button>
+          </form>
+
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => setIsRegister(!isRegister)}
+              className="text-xs font-bold text-blue-700 hover:underline"
+            >
+              {isRegister ? 'Already have an account? Sign In' : 'First time here? Register Staff / Doctor Email'}
+            </button>
+          </div>
+
+          <div className="relative flex py-1 items-center">
+            <div className="flex-grow border-t border-slate-200" />
+            <span className="flex-shrink mx-3 text-xs text-slate-400 font-semibold">OR</span>
+            <div className="flex-grow border-t border-slate-200" />
+          </div>
+
           <button
             onClick={() => signInWithPopup(auth, googleProvider).catch((e) => setMsg(e.message))}
-            className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-sm bg-blue-600 text-white hover:bg-blue-700 transition"
+            className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-sm border border-slate-300 text-slate-800 hover:bg-slate-50 transition"
           >
-            <LogIn className="w-4 h-4" /> Sign In with Google
+            <LogIn className="w-4 h-4 text-blue-600" /> Continue with Google
           </button>
         </div>
       </div>
