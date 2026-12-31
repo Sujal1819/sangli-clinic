@@ -26,6 +26,28 @@ app.use(express.json());
 const DOCTORS_COL = 'hospital_doctors';
 const APPTS_COL = 'hospital_appointments';
 const STAFF_COL = 'hospital_staff';
+const ROLES_COL = 'hospital_roles';
+
+const SLOT_CONFIG = [
+  { label: '10:30 AM – 12:30 PM (Morning OPD)', startHour: 10, startMin: 30, capacity: 6 },
+  { label: '12:30 PM – 02:00 PM (Afternoon OPD)', startHour: 12, startMin: 30, capacity: 5 },
+  { label: '05:30 PM – 07:30 PM (Evening OPD)', startHour: 17, startMin: 30, capacity: 6 },
+  { label: '07:30 PM – 09:00 PM (Late Evening OPD)', startHour: 19, startMin: 30, capacity: 5 },
+];
+
+const SUPER_ADMINS = (process.env.ADMIN_EMAILS || 'mranimator1819@gmail.com,sujalpawar999@gmail.com')
+  .split(',')
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
+
+function formatEstimatedTime(startHour, startMin, count) {
+  const totalMins = startHour * 60 + startMin + count * 20;
+  const h24 = Math.floor(totalMins / 60);
+  const mins = String(totalMins % 60).padStart(2, '0');
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${mins} ${ampm}`;
+}
 
 async function ensureSeeded() {
   const docSnap = await db.collection(DOCTORS_COL).limit(1).get();
@@ -42,12 +64,37 @@ async function ensureSeeded() {
   }
 }
 
-async function verifyUser(req, res, next) {
+async function resolveUserRole(email) {
+  const clean = (email || '').trim().toLowerCase();
+  if (!clean) return { role: 'unauthorized' };
+  if (SUPER_ADMINS.includes(clean)) return { role: 'admin' };
+
+  const roleSnap = await db.collection(ROLES_COL).where('email', '==', clean).limit(1).get();
+  if (!roleSnap.empty) {
+    const data = roleSnap.docs[0].data();
+    return { role: data.role, doctorId: data.doctorId || '' };
+  }
+
+  const docSnap = await db.collection(DOCTORS_COL).where('email', '==', clean).limit(1).get();
+  if (!docSnap.empty) {
+    return { role: 'doctor', doctorId: docSnap.docs[0].id };
+  }
+
+  return { role: 'unauthorized' };
+}
+
+async function verifyStaffOrAdmin(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Login required' });
   try {
-    req.user = await auth.verifyIdToken(token);
+    const decoded = await auth.verifyIdToken(token);
+    const access = await resolveUserRole(decoded.email);
+    if (access.role === 'unauthorized') {
+      return res.status(403).json({ error: 'Access denied: Ask Hospital Admin to assign your role.' });
+    }
+    req.user = decoded;
+    req.access = access;
     return next();
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token' });
@@ -58,7 +105,32 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'Sangli Multispecialty Hospital API' });
 });
 
-// 1. Public: Get all doctors & real-time OPD status
+app.get('/api/portal/me', verifyStaffOrAdmin, async (req, res) => {
+  res.json({ email: req.user.email, ...req.access });
+});
+
+app.get('/api/portal/roles', verifyStaffOrAdmin, async (req, res) => {
+  if (req.access.role !== 'admin') return res.status(403).json({ error: 'Admin only' });
+  const snap = await db.collection(ROLES_COL).get();
+  res.json({ roles: snap.docs.map((d) => ({ id: d.id, ...d.data() })) });
+});
+
+app.post('/api/portal/roles', verifyStaffOrAdmin, async (req, res) => {
+  if (req.access.role !== 'admin') return res.status(403).json({ error: 'Admin only' });
+  const { email, role, doctorId, name } = req.body;
+  if (!email || !role) return res.status(400).json({ error: 'Email and role are required' });
+  const cleanEmail = email.trim().toLowerCase();
+
+  const existing = await db.collection(ROLES_COL).where('email', '==', cleanEmail).limit(1).get();
+  const payload = { email: cleanEmail, role, doctorId: doctorId || '', name: name || '' };
+  if (!existing.empty) {
+    await existing.docs[0].ref.update(payload);
+    return res.json({ id: existing.docs[0].id, ...payload });
+  }
+  const ref = await db.collection(ROLES_COL).add(payload);
+  res.status(201).json({ id: ref.id, ...payload });
+});
+
 app.get('/api/doctors', async (req, res) => {
   try {
     await ensureSeeded();
@@ -70,8 +142,40 @@ app.get('/api/doctors', async (req, res) => {
   }
 });
 
-// 2. Protected: Doctor or Reception updates live OPD status
-app.patch('/api/doctors/:id/status', verifyUser, async (req, res) => {
+app.post('/api/doctors', verifyStaffOrAdmin, async (req, res) => {
+  if (req.access.role !== 'admin') return res.status(403).json({ error: 'Admin only' });
+  try {
+    const { name, specialty, qualification, experience, regNo, fee, roomNo, timings, email, about } = req.body;
+    if (!name || !specialty) return res.status(400).json({ error: 'Doctor name and specialty are required' });
+
+    const slug = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`;
+    const newDoc = {
+      slug,
+      name: name.trim(),
+      specialty: specialty.trim(),
+      qualification: qualification || 'MBBS, MD/MS',
+      experience: experience || '5+ Years Experience',
+      regNo: regNo || 'MMC-REG',
+      fee: Number(fee) || 500,
+      opdStatus: 'Available in OPD',
+      roomNo: roomNo || 'OPD Wing Ground Floor',
+      timings: timings || 'Mon–Sat: 10:30 AM – 02:00 PM | 05:30 PM – 08:30 PM',
+      email: (email || '').trim().toLowerCase(),
+      about: about || `Consultant specialist in ${specialty} at Q9 Multispeciality Hospital.`,
+      services: ['OPD Consultation', 'Diagnostic Evaluation', 'Follow-up Care'],
+    };
+
+    const ref = await db.collection(DOCTORS_COL).add(newDoc);
+    if (newDoc.email) {
+      await db.collection(ROLES_COL).add({ email: newDoc.email, role: 'doctor', doctorId: ref.id, name: newDoc.name });
+    }
+    res.status(201).json({ id: ref.id, ...newDoc });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/doctors/:id/status', verifyStaffOrAdmin, async (req, res) => {
   try {
     const { opdStatus, timings } = req.body;
     const ref = db.collection(DOCTORS_COL).doc(req.params.id);
@@ -82,14 +186,40 @@ app.patch('/api/doctors/:id/status', verifyUser, async (req, res) => {
     if (opdStatus) updates.opdStatus = opdStatus;
     if (timings) updates.timings = timings;
     await ref.update(updates);
-
     res.json({ id: snap.id, ...snap.data(), ...updates });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
+app.get('/api/appointments/availability', async (req, res) => {
+  try {
+    const { doctorId, date } = req.query;
+    if (!doctorId || !date) return res.status(400).json({ error: 'doctorId and date required' });
 
-// 3. Public: Book an OPD appointment (Patient or Reception walk-in)
+    const snap = await db.collection(APPTS_COL).where('doctorId', '==', doctorId).get();
+    const dayAppts = snap.docs
+      .map((d) => d.data())
+      .filter((a) => a.date === date && a.status !== 'Cancelled');
+
+    const slots = SLOT_CONFIG.map((cfg) => {
+      const bookedCount = dayAppts.filter((a) => a.slot === cfg.label).length;
+      const remaining = Math.max(0, cfg.capacity - bookedCount);
+      return {
+        label: cfg.label,
+        bookedCount,
+        capacity: cfg.capacity,
+        remaining,
+        isFull: remaining === 0,
+        estimatedTime: formatEstimatedTime(cfg.startHour, cfg.startMin, bookedCount),
+      };
+    });
+
+    res.json({ slots });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/api/appointments', async (req, res) => {
   try {
     const { patientName, phone, age, gender, doctorId, doctorName, specialty, date, slot, reason, paymentStatus, fee } = req.body;
@@ -97,7 +227,19 @@ app.post('/api/appointments', async (req, res) => {
       return res.status(400).json({ error: 'Patient name, phone, doctor, date, and slot are required' });
     }
 
+    const snap = await db.collection(APPTS_COL).where('doctorId', '==', doctorId).get();
+    const sameSlotCount = snap.docs
+      .map((d) => d.data())
+      .filter((a) => a.date === date && a.slot === slot && a.status !== 'Cancelled').length;
+
+    const cfg = SLOT_CONFIG.find((c) => c.label === slot);
+    if (cfg && sameSlotCount >= cfg.capacity) {
+      return res.status(409).json({ error: 'This time slot is now FULL. Please choose another available slot.' });
+    }
+
+    const estimatedTime = cfg ? formatEstimatedTime(cfg.startHour, cfg.startMin, sameSlotCount) : slot;
     const tokenNo = `OPD-${Math.floor(100 + Math.random() * 900)}`;
+
     const newAppt = {
       tokenNo,
       patientName: patientName.trim(),
@@ -109,6 +251,7 @@ app.post('/api/appointments', async (req, res) => {
       specialty,
       date,
       slot,
+      estimatedTime,
       reason: (reason || '').trim(),
       status: 'Confirmed',
       paymentStatus: paymentStatus || 'Pay at Reception',
@@ -125,21 +268,44 @@ app.post('/api/appointments', async (req, res) => {
   }
 });
 
-// 4. Protected: Get appointments (Reception sees all; individual Doctor sees theirs or all)
-app.get('/api/appointments', verifyUser, async (req, res) => {
+app.get('/api/appointments/track', async (req, res) => {
+  try {
+    const query = (req.query.q || '').trim().toLowerCase();
+    if (!query) return res.status(400).json({ error: 'Enter Token Number or Mobile Number' });
+
+    const snap = await db.collection(APPTS_COL).get();
+    const matches = snap.docs
+      .map((doc) => ({ id: doc.id, ...doc.data() }))
+      .filter(
+        (a) =>
+          (a.tokenNo && a.tokenNo.toLowerCase() === query) ||
+          (a.phone && a.phone.replace(/\s+/g, '').includes(query.replace(/\s+/g, '')))
+      )
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    res.json({ appointments: matches });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/appointments', verifyStaffOrAdmin, async (req, res) => {
   try {
     const snap = await db.collection(APPTS_COL).get();
-    const appointments = snap.docs
+    let appointments = snap.docs
       .map((doc) => ({ id: doc.id, ...doc.data() }))
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    if (req.access.role === 'doctor' && req.access.doctorId) {
+      appointments = appointments.filter((a) => a.doctorId === req.access.doctorId);
+    }
     res.json({ appointments });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// 5. Protected: Reception queue status/payment OR Doctor clinical notes & e-prescription
-app.patch('/api/appointments/:id', verifyUser, async (req, res) => {
+app.patch('/api/appointments/:id', verifyStaffOrAdmin, async (req, res) => {
   try {
     const { status, paymentStatus, clinicalNotes, prescription } = req.body;
     const ref = db.collection(APPTS_COL).doc(req.params.id);
@@ -158,72 +324,18 @@ app.patch('/api/appointments/:id', verifyUser, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
-// 5B. Protected (Admin): Add a new specialist doctor or edit fee/timings
-app.post('/api/doctors', verifyUser, async (req, res) => {
-  try {
-    const { name, specialty, qualification, experience, regNo, fee, roomNo, timings, email, about } = req.body;
-    if (!name || !specialty) return res.status(400).json({ error: 'Doctor name and specialty are required' });
 
-    const slug = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`;
-    const newDoc = {
-      slug,
-      name: name.trim(),
-      specialty: specialty.trim(),
-      qualification: qualification || 'MBBS, MD/MS',
-      experience: experience || '5+ Years Experience',
-      regNo: regNo || 'MMC-REG',
-      fee: Number(fee) || 500,
-      opdStatus: 'Available in OPD',
-      roomNo: roomNo || 'OPD Wing Ground Floor',
-      timings: timings || 'Mon–Sat: 10:30 AM – 02:00 PM | 05:30 PM – 08:30 PM',
-      email: (email || '').trim(),
-      about: about || `Consultant specialist in ${specialty} at Q9 Multispeciality Hospital, Sangli–Miraj.`,
-      services: ['OPD Consultation', 'Diagnostic Evaluation', 'Follow-up Care'],
-    };
-
-    const ref = await db.collection(DOCTORS_COL).add(newDoc);
-    res.status(201).json({ id: ref.id, ...newDoc });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// 5C. Public: Patient self-service appointment & e-prescription lookup by Token or Phone
-app.get('/api/appointments/track', async (req, res) => {
-  try {
-    const query = (req.query.q || '').trim().toLowerCase();
-    if (!query) return res.status(400).json({ error: 'Enter your Token Number (e.g., OPD-412) or Mobile Number' });
-
-    const snap = await db.collection(APPTS_COL).get();
-    const matches = snap.docs
-      .map((doc) => ({ id: doc.id, ...doc.data() }))
-      .filter(
-        (a) =>
-          (a.tokenNo && a.tokenNo.toLowerCase() === query) ||
-          (a.phone && a.phone.replace(/\s+/g, '').includes(query.replace(/\s+/g, '')))
-      )
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-
-    res.json({ appointments: matches });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-
-// 6. Protected: Nurse & Staff Roster Management
-app.get('/api/staff', verifyUser, async (req, res) => {
+app.get('/api/staff', verifyStaffOrAdmin, async (req, res) => {
   try {
     await ensureSeeded();
     const snap = await db.collection(STAFF_COL).get();
-    const staff = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-    res.json({ staff });
+    res.json({ staff: snap.docs.map((doc) => ({ id: doc.id, ...doc.data() })) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post('/api/staff', verifyUser, async (req, res) => {
+app.post('/api/staff', verifyStaffOrAdmin, async (req, res) => {
   try {
     const { name, role, department, shift, status, phone } = req.body;
     if (!name || !role || !department) return res.status(400).json({ error: 'Name, role, and department required' });
@@ -235,7 +347,7 @@ app.post('/api/staff', verifyUser, async (req, res) => {
   }
 });
 
-app.patch('/api/staff/:id', verifyUser, async (req, res) => {
+app.patch('/api/staff/:id', verifyStaffOrAdmin, async (req, res) => {
   try {
     const { status, shift, department } = req.body;
     const ref = db.collection(STAFF_COL).doc(req.params.id);
